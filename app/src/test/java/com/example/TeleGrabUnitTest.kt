@@ -42,14 +42,8 @@ class TeleGrabUnitTest {
     }
 
     @Test
-    fun testTwoStepPhoneLogin() {
+    fun testRepositoryStartsSignedOut() {
         val repo = TelegramDataRepository()
-        val prepared = repo.preparePhoneLogin("+1 234 567 8900")
-        assertTrue(prepared)
-
-        val verified = repo.verifyPhoneCode("+1 234 567 8900", "12345")
-        assertTrue(verified)
-        assertNotNull(repo.currentUser.value)
-        assertEquals("+1 234 567 8900", repo.currentUser.value?.phone)
+        assertEquals(null, repo.currentUser.value)
     }
 }

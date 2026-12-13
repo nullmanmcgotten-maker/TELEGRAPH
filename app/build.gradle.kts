@@ -8,18 +8,35 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+// Telegram API credentials (my.telegram.org). They are read from the build environment
+// (GitHub Actions secrets TELEGRAM_API_ID / TELEGRAM_API_HASH) or from gradle.properties,
+// and are never stored in the repository. Without them the phone login tab explains that
+// this build isn't configured.
+val telegramApiId: String =
+  (System.getenv("TELEGRAM_API_ID") ?: providers.gradleProperty("TELEGRAM_API_ID").orNull ?: "")
+    .trim().filter { it.isDigit() }
+val telegramApiHash: String =
+  (System.getenv("TELEGRAM_API_HASH") ?: providers.gradleProperty("TELEGRAM_API_HASH").orNull ?: "")
+    .trim().filter { it.isLetterOrDigit() }
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
     applicationId = "com.aistudio.telegrab.kxmq"
-    minSdk = 24
+    minSdk = 26 // required by the TDLib library (io.github.tdlib-android:core)
     targetSdk = 36
     versionCode = 1
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    buildConfigField("String", "TELEGRAM_API_ID", "\"$telegramApiId\"")
+    buildConfigField("String", "TELEGRAM_API_HASH", "\"$telegramApiHash\"")
+
+    // TDLib ships a ~20 MB native library per ABI; keep the common ones to limit APK size.
+    ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -126,6 +143,7 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
+  implementation(libs.tdlib.android)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

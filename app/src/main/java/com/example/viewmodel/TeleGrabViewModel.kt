@@ -5,6 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.BatchDownloadManager
 import com.example.data.TelegramDataRepository
+import com.example.data.tdlib.AuthInput
+import com.example.data.tdlib.TdlibAuthManager
+import com.example.data.tdlib.TdlibAuthState
 import com.example.model.DownloadTask
 import com.example.model.LocalDownloadedFile
 import com.example.model.MediaType
@@ -47,26 +50,16 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
 
     private val repository = TelegramDataRepository()
     private val downloadManager = BatchDownloadManager(application.applicationContext)
-    val tdlibManager = com.example.data.tdlib.TdlibAuthManager(application.applicationContext)
+    private val tdlibManager = TdlibAuthManager(application.applicationContext)
 
     val currentUser: StateFlow<TelegramUser?> = repository.currentUser
     val groups: StateFlow<List<TelegramGroup>> = repository.groups
-    val tdlibAuthState: StateFlow<com.example.data.tdlib.TdlibAuthState> = tdlibManager.authState
+    val tdlibAuthState: StateFlow<TdlibAuthState> = tdlibManager.authState
+    val tdlibBusy: StateFlow<Boolean> = tdlibManager.busy
+    val tdlibError: StateFlow<String?> = tdlibManager.error
 
     val downloadTasks: StateFlow<List<DownloadTask>> = downloadManager.tasks
     val completedFiles: StateFlow<List<LocalDownloadedFile>> = downloadManager.completedFiles
-
-    init {
-        viewModelScope.launch {
-            tdlibManager.authState.collect { state ->
-                if (state is com.example.data.tdlib.TdlibAuthState.Authenticated) {
-                    repository.setUser(state.user)
-                    _currentScreen.value = AppScreen.GROUPS
-                    showToast("Connected via Telegram MTProto (${state.user.phone})")
-                }
-            }
-        }
-    }
 
     // Navigation
     private val _currentScreen = MutableStateFlow(
@@ -76,6 +69,21 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
 
     // Screen stack for back navigation
     private val screenStack = mutableListOf<AppScreen>()
+
+    init {
+        // Resume a saved Telegram session (or start the phone sign-in) as soon as the app opens.
+        tdlibManager.start()
+        viewModelScope.launch {
+            tdlibManager.authState.collect { state ->
+                if (state is TdlibAuthState.Authenticated) {
+                    repository.setUser(state.user)
+                    screenStack.clear()
+                    _currentScreen.value = AppScreen.GROUPS
+                    showToast("Signed in as ${state.user.displayName}")
+                }
+            }
+        }
+    }
 
     // Current selected group
     private val _selectedGroup = MutableStateFlow<TelegramGroup?>(null)
@@ -265,56 +273,37 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         _previewItem.value = item
     }
 
-    // 2-Step Phone Login methods
-    fun preparePhoneLogin(phoneNumber: String): Boolean {
-        return repository.preparePhoneLogin(phoneNumber)
-    }
-
-    fun verifyPhoneCode(phoneNumber: String, code: String): Boolean {
-        val success = repository.verifyPhoneCode(phoneNumber, code)
-        if (success) {
-            _currentScreen.value = AppScreen.GROUPS
-            showToast("Logged in to Telegram ($phoneNumber)")
-        } else {
-            showToast("Invalid code or phone mismatch")
-        }
-        return success
-    }
-
-    fun cancelPendingPhoneLogin() {
-        repository.cancelPendingPhoneLogin()
-    }
-
-    // Direct Phone Login
-    fun loginPhone(phone: String) {
-        val trimmed = phone.trim()
-        if (trimmed.isBlank() || trimmed.filter { it.isDigit() }.length < 4) {
-            showToast("Please enter a valid phone number")
+    // Phone sign-in (real Telegram login through TDLib)
+    fun sendTdlibPhoneNumber(phoneNumber: String) {
+        val error = AuthInput.phoneError(phoneNumber)
+        if (error != null) {
+            showToast(error)
             return
         }
-        repository.loginWithPhone(trimmed)
-        _currentScreen.value = AppScreen.GROUPS
-        showToast("Logged in to Telegram ($trimmed)")
+        tdlibManager.submitPhone(phoneNumber)
     }
 
-    // TDLib MTProto Auth methods
-    fun setTdlibParameters(apiId: Int, apiHash: String) {
-        tdlibManager.setApiCredentials(apiId, apiHash)
-    }
-
-    fun sendTdlibPhoneNumber(phoneNumber: String) {
-        tdlibManager.sendPhoneNumber(phoneNumber)
-    }
-
-    fun verifyTdlibCode(code: String, is2FaRequired: Boolean = false) {
-        tdlibManager.verifyCode(code, is2FaRequired)
+    fun verifyTdlibCode(code: String) {
+        val error = AuthInput.codeError(code)
+        if (error != null) {
+            showToast(error)
+            return
+        }
+        tdlibManager.submitCode(code)
     }
 
     fun verifyTdlibPassword(password: String) {
-        tdlibManager.verifyPassword(password)
+        val error = AuthInput.passwordError(password)
+        if (error != null) {
+            showToast(error)
+            return
+        }
+        tdlibManager.submitPassword(password)
     }
 
-    fun getSessionCodeHint(): String = tdlibManager.getSessionCodeHint()
+    fun resendTdlibCode() = tdlibManager.resendCode()
+
+    fun clearTdlibError() = tdlibManager.clearError()
 
     // Bot API Auth methods
     fun loginBotToken(token: String) {
@@ -342,9 +331,14 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun logout() {
+        // End the Telegram session too, so the next launch asks for the phone number again.
+        if (tdlibManager.authState.value is TdlibAuthState.Authenticated) {
+            tdlibManager.logOut()
+        }
         repository.logout()
         _selectedGroup.value = null
         _selectedItemIds.value = emptySet()
+        screenStack.clear()
         _currentScreen.value = AppScreen.AUTH
         showToast("Logged out from Telegram")
     }
