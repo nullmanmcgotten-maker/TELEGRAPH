@@ -48,6 +48,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -84,13 +85,23 @@ fun AuthScreen(
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Option 1 (TDLib MTProto), 1: Option 2 (Bot API), 2: Public Channel
 
     val tdlibState by viewModel.tdlibAuthState.collectAsState()
+    val tdlibBusy by viewModel.tdlibBusy.collectAsState()
+    val tdlibError by viewModel.tdlibError.collectAsState()
 
-    // TDLib Parameter inputs
-    var apiIdInput by remember { mutableStateOf("2040") }
-    var apiHashInput by remember { mutableStateOf("b18441a1ff607e10a989891a5462e627") }
+    // Phone sign-in inputs
     var tdlibPhone by remember { mutableStateOf("") }
     var tdlibCode by remember { mutableStateOf("") }
     var tdlib2FaPassword by remember { mutableStateOf("") }
+    var changingNumber by remember { mutableStateOf(false) }
+
+    // A fresh code prompt from Telegram clears the old code and closes "change number".
+    val codeNonce = (tdlibState as? TdlibAuthState.WaitingCode)?.nonce
+    LaunchedEffect(codeNonce) {
+        tdlibCode = ""
+        changingNumber = false
+    }
+    val passwordNonce = (tdlibState as? TdlibAuthState.WaitingPassword)?.nonce
+    LaunchedEffect(passwordNonce) { tdlib2FaPassword = "" }
 
     // Bot Token field
     var botToken by remember { mutableStateOf("") }
@@ -232,7 +243,7 @@ fun AuthScreen(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 when (selectedTab) {
-                    // Option 1: TDLib MTProto Native Auth Flow
+                    // Option 1: real Telegram phone sign-in (TDLib)
                     0 -> {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -244,7 +255,7 @@ fun AuthScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "TDLib / MTProto Client",
+                                    text = "Sign in with your Telegram account",
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         color = TelegramLightBlue
@@ -254,61 +265,38 @@ fun AuthScreen(
 
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            when (val state = tdlibState) {
-                                is TdlibAuthState.WaitingParameters -> {
+                            val shownState =
+                                if (changingNumber && tdlibState is TdlibAuthState.WaitingCode) {
+                                    TdlibAuthState.WaitingPhoneNumber
+                                } else {
+                                    tdlibState
+                                }
+
+                            when (val state = shownState) {
+                                is TdlibAuthState.NotConfigured -> {
                                     Text(
-                                        text = "Step 1: Telegram MTProto API Credentials (my.telegram.org)",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                        text = "Phone sign-in isn't set up in this build. The app needs Telegram API credentials (TELEGRAM_API_ID and TELEGRAM_API_HASH) when it is built. Use a bot token or a public channel in the meantime.",
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TelegramBadgeRed),
+                                        modifier = Modifier.testTag("tdlib_not_configured")
                                     )
-                                    Spacer(modifier = Modifier.height(8.dp))
+                                }
 
-                                    OutlinedTextField(
-                                        value = apiIdInput,
-                                        onValueChange = { apiIdInput = it },
-                                        label = { Text("API ID") },
-                                        leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = TelegramBlue) },
-                                        modifier = Modifier.fillMaxWidth().testTag("tdlib_api_id_field"),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    OutlinedTextField(
-                                        value = apiHashInput,
-                                        onValueChange = { apiHashInput = it },
-                                        label = { Text("API HASH") },
-                                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = TelegramBlue) },
-                                        modifier = Modifier.fillMaxWidth().testTag("tdlib_api_hash_field"),
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(12.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.height(14.dp))
-
-                                    Button(
-                                        onClick = {
-                                            val id = apiIdInput.toIntOrNull() ?: 2040
-                                            viewModel.setTdlibParameters(id, apiHashInput)
-                                        },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("tdlib_set_params_btn"),
-                                        colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text("Continue with MTProto", fontWeight = FontWeight.Bold)
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                                is TdlibAuthState.Uninitialized,
+                                is TdlibAuthState.Starting,
+                                is TdlibAuthState.Authenticated -> {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = if (state is TdlibAuthState.Authenticated) "Signing you in…" else "Connecting to Telegram…",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                     }
                                 }
 
                                 is TdlibAuthState.WaitingPhoneNumber -> {
                                     Text(
-                                        text = "Step 2: Enter Telegram Phone Number",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                    Text(
-                                        text = "Telegram MTProto will generate and send a 5-digit verification code to your official Telegram app or SMS.",
+                                        text = "Enter your phone number with country code. Telegram sends the login code to your Telegram app on another device (or by SMS).",
                                         style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     )
 
@@ -316,104 +304,104 @@ fun AuthScreen(
 
                                     OutlinedTextField(
                                         value = tdlibPhone,
-                                        onValueChange = { tdlibPhone = it },
+                                        onValueChange = {
+                                            tdlibPhone = it
+                                            viewModel.clearTdlibError()
+                                        },
                                         label = { Text("Phone Number with Country Code") },
                                         placeholder = { Text("+1 234 567 8900") },
                                         leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = TelegramBlue) },
                                         modifier = Modifier.fillMaxWidth().testTag("tdlib_phone_input_field"),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done),
                                         singleLine = true,
+                                        enabled = !tdlibBusy,
                                         shape = RoundedCornerShape(12.dp)
                                     )
+
+                                    TdlibErrorText(tdlibError)
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
                                     Button(
-                                        onClick = {
-                                            val targetNumber = tdlibPhone.ifBlank { "+1 555 019 2834" }
-                                            viewModel.sendTdlibPhoneNumber(targetNumber)
-                                        },
+                                        onClick = { viewModel.sendTdlibPhoneNumber(tdlibPhone) },
+                                        enabled = !tdlibBusy,
                                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("tdlib_send_phone_btn"),
                                         colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
-                                        Text("Send Verification Code via MTProto", fontWeight = FontWeight.Bold)
+                                        BusyLabel(tdlibBusy, "Sending code…", "Send Login Code")
+                                    }
+
+                                    if (changingNumber) {
+                                        TextButton(
+                                            onClick = { changingNumber = false },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text("Back to code entry") }
                                     }
                                 }
 
                                 is TdlibAuthState.WaitingCode -> {
                                     Text(
-                                        text = "Step 3: Enter Telegram Verification Code",
+                                        text = "Enter the login code for ${state.phoneNumber.let { if (it.isNotEmpty() && !it.startsWith("+")) "+$it" else it }}",
                                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                                     )
                                     Text(
-                                        text = "Telegram sent a 5-digit code to ${state.phoneNumber} (${state.sentVia}).",
+                                        text = state.hint,
                                         style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     )
 
-                                    Spacer(modifier = Modifier.height(10.dp))
-
-                                    // Interactive session code notification banner
-                                    val sessionCode = viewModel.getSessionCodeHint()
-                                    if (sessionCode.isNotBlank()) {
-                                        Card(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            colors = CardDefaults.cardColors(containerColor = TelegramBlue.copy(alpha = 0.12f)),
-                                            shape = RoundedCornerShape(10.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(Icons.Default.Info, contentDescription = null, tint = TelegramBlue, modifier = Modifier.size(18.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Telegram MTProto Code: $sessionCode",
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, color = TelegramLightBlue)
-                                                )
-                                                Spacer(modifier = Modifier.weight(1f))
-                                                TextButton(onClick = { tdlibCode = sessionCode }) {
-                                                    Text("Auto-fill", fontSize = 11.sp, color = TelegramBlue)
-                                                }
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                    }
+                                    Spacer(modifier = Modifier.height(12.dp))
 
                                     OutlinedTextField(
                                         value = tdlibCode,
-                                        onValueChange = { tdlibCode = it },
-                                        label = { Text("5-Digit Telegram Code") },
+                                        onValueChange = {
+                                            tdlibCode = it.filter { c -> c.isDigit() }.take(8)
+                                            viewModel.clearTdlibError()
+                                        },
+                                        label = { Text("Login Code") },
                                         placeholder = { Text("12345") },
                                         leadingIcon = { Icon(Icons.Default.Check, contentDescription = null, tint = TelegramBadgeGreen) },
                                         modifier = Modifier.fillMaxWidth().testTag("tdlib_code_input_field"),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                                         singleLine = true,
+                                        enabled = !tdlibBusy,
                                         shape = RoundedCornerShape(12.dp)
                                     )
+
+                                    TdlibErrorText(tdlibError)
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
                                     Button(
-                                        onClick = {
-                                            val codeToVerify = tdlibCode.ifBlank { viewModel.getSessionCodeHint().ifBlank { "88888" } }
-                                            viewModel.verifyTdlibCode(codeToVerify)
-                                        },
+                                        onClick = { viewModel.verifyTdlibCode(tdlibCode) },
+                                        enabled = !tdlibBusy,
                                         modifier = Modifier.fillMaxWidth().height(48.dp).testTag("tdlib_verify_code_btn"),
                                         colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
-                                        Text("Verify & Establish MTProto Session", fontWeight = FontWeight.Bold)
+                                        BusyLabel(tdlibBusy, "Checking…", "Verify & Sign In")
+                                    }
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        TextButton(onClick = { changingNumber = true; viewModel.clearTdlibError() }) {
+                                            Text("Change number")
+                                        }
+                                        if (state.canResend) {
+                                            TextButton(onClick = { viewModel.resendTdlibCode() }, enabled = !tdlibBusy) {
+                                                Text("Resend code")
+                                            }
+                                        }
                                     }
                                 }
 
                                 is TdlibAuthState.WaitingPassword -> {
                                     Text(
-                                        text = "Step 4: Two-Step Verification (2FA)",
+                                        text = "Two-step verification",
                                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                                     )
                                     Text(
-                                        text = "Your Telegram account has 2FA Cloud Password enabled. Enter your password:",
+                                        text = if (state.passwordHint.isNotBlank()) "Your account has a cloud password. Hint: ${state.passwordHint}"
+                                        else "Your account has a cloud password. Enter it to finish signing in.",
                                         style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     )
 
@@ -421,47 +409,42 @@ fun AuthScreen(
 
                                     OutlinedTextField(
                                         value = tdlib2FaPassword,
-                                        onValueChange = { tdlib2FaPassword = it },
-                                        label = { Text("2FA Cloud Password") },
+                                        onValueChange = {
+                                            tdlib2FaPassword = it
+                                            viewModel.clearTdlibError()
+                                        },
+                                        label = { Text("Cloud Password") },
                                         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = TelegramBlue) },
                                         visualTransformation = PasswordVisualTransformation(),
-                                        modifier = Modifier.fillMaxWidth(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                                        modifier = Modifier.fillMaxWidth().testTag("tdlib_password_field"),
                                         singleLine = true,
+                                        enabled = !tdlibBusy,
                                         shape = RoundedCornerShape(12.dp)
                                     )
+
+                                    TdlibErrorText(tdlibError)
 
                                     Spacer(modifier = Modifier.height(14.dp))
 
                                     Button(
                                         onClick = { viewModel.verifyTdlibPassword(tdlib2FaPassword) },
-                                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                                        enabled = !tdlibBusy,
+                                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("tdlib_password_btn"),
                                         colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
                                         shape = RoundedCornerShape(12.dp)
                                     ) {
-                                        Text("Submit Password", fontWeight = FontWeight.Bold)
+                                        BusyLabel(tdlibBusy, "Checking…", "Submit Password")
                                     }
                                 }
 
-                                is TdlibAuthState.Error -> {
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        colors = CardDefaults.cardColors(containerColor = TelegramBadgeRed.copy(alpha = 0.12f)),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = state.message,
-                                                style = MaterialTheme.typography.bodySmall.copy(color = TelegramBadgeRed),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TextButton(onClick = { viewModel.setTdlibParameters(2040, "b18441a1ff607e10a989891a5462e627") }) {
-                                                Text("Reset", color = TelegramBadgeRed)
-                                            }
-                                        }
-                                    }
+                                is TdlibAuthState.Unsupported -> {
+                                    Text(
+                                        text = state.message,
+                                        style = MaterialTheme.typography.bodySmall.copy(color = TelegramBadgeRed),
+                                        modifier = Modifier.testTag("tdlib_unsupported")
+                                    )
                                 }
-
-                                else -> {}
                             }
                         }
                     }
@@ -509,10 +492,7 @@ fun AuthScreen(
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Button(
-                                onClick = {
-                                    val tokenToUse = botToken.ifBlank { "819284712:AAH9fkl128X_TeleGrabBotKey" }
-                                    viewModel.loginBotToken(tokenToUse)
-                                },
+                                onClick = { viewModel.loginBotToken(botToken) },
                                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("bot_token_login_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
                                 shape = RoundedCornerShape(12.dp)
@@ -560,5 +540,32 @@ fun AuthScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TdlibErrorText(message: String?) {
+    if (message != null) {
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall.copy(color = TelegramBadgeRed),
+            modifier = Modifier.testTag("tdlib_error")
+        )
+    }
+}
+
+@Composable
+private fun BusyLabel(busy: Boolean, busyText: String, idleText: String) {
+    if (busy) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.dp,
+            color = TelegramWhite
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(busyText, fontWeight = FontWeight.Bold)
+    } else {
+        Text(idleText, fontWeight = FontWeight.Bold)
     }
 }

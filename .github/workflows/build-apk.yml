@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ "main", "master" ]
+    branches: [ "main", "master", "real-phone-login" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
@@ -48,6 +48,10 @@ jobs:
         run: chmod +x ./gradlew
 
       - name: Build Debug APK
+        env:
+          # Telegram API credentials from my.telegram.org, stored as repository secrets.
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK as Artifact
@@ -55,4 +59,20 @@ jobs:
         with:
           name: TeleGrab-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          if-no-files-found: error
+          retention-days: 30
+
+      # After the upload, so a failing test never hides a good APK.
+      - name: Run Unit Tests
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Upload test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report
+          path: app/build/reports/tests/
+          retention-days: 7

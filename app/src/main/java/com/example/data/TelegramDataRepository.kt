@@ -16,7 +16,6 @@ class TelegramDataRepository {
     private val _currentUser = MutableStateFlow<TelegramUser?>(null)
     val currentUser: StateFlow<TelegramUser?> = _currentUser.asStateFlow()
 
-    private var pendingPhoneNumber: String? = null
 
     private val sampleGroups = mutableListOf(
         TelegramGroup(
@@ -491,59 +490,6 @@ class TelegramDataRepository {
         _currentUser.value = user
     }
 
-    fun preparePhoneLogin(phoneNumber: String): Boolean {
-        val cleanNumber = phoneNumber.trim()
-        val digits = cleanNumber.filter { it.isDigit() }
-        if (cleanNumber.isBlank() || digits.length < 4) return false
-        pendingPhoneNumber = if (cleanNumber.startsWith("+")) cleanNumber else "+$cleanNumber"
-        return true
-    }
-
-    fun verifyPhoneCode(phoneNumber: String, code: String): Boolean {
-        val cleanPhone = phoneNumber.trim()
-        val cleanCode = code.trim()
-        if (pendingPhoneNumber != cleanPhone && pendingPhoneNumber != "+$cleanPhone") return false
-        if (cleanCode.isBlank() || cleanCode.any { !it.isDigit() } || cleanCode.length < 4) return false
-
-        val displayPhone = if (cleanPhone.startsWith("+")) cleanPhone else "+$cleanPhone"
-        val digits = displayPhone.filter { it.isDigit() }
-        val suffix = if (digits.length >= 4) digits.takeLast(4) else "user"
-
-        _currentUser.value = TelegramUser(
-            id = Math.abs(cleanPhone.hashCode().toLong()).coerceAtLeast(100000L),
-            firstName = "Telegram User",
-            lastName = "",
-            username = "tg_$suffix",
-            phone = displayPhone,
-            avatarUrl = "",
-            sessionType = SessionType.PHONE_SESSION
-        )
-        pendingPhoneNumber = null
-        return true
-    }
-
-    fun cancelPendingPhoneLogin() {
-        pendingPhoneNumber = null
-    }
-
-    fun loginWithPhone(phoneNumber: String): Boolean {
-        val cleanNumber = phoneNumber.trim()
-        val digits = cleanNumber.filter { it.isDigit() }
-        val displayPhone = if (cleanNumber.startsWith("+")) cleanNumber else "+$cleanNumber"
-        val suffix = if (digits.length >= 4) digits.takeLast(4) else "user"
-        val user = TelegramUser(
-            id = Math.abs(cleanNumber.hashCode().toLong()).coerceAtLeast(100000L),
-            firstName = "Telegram User",
-            lastName = "",
-            username = "tg_$suffix",
-            phone = displayPhone,
-            avatarUrl = "",
-            sessionType = SessionType.PHONE_SESSION
-        )
-        _currentUser.value = user
-        return true
-    }
-
     suspend fun loginWithBotTokenRemote(token: String): Result<TelegramUser> {
         val cleanToken = token.trim()
         return try {
@@ -564,27 +510,18 @@ class TelegramDataRepository {
                 fetchBotGroupMedia(cleanToken)
                 Result.success(user)
             } else {
-                // Fallback to local session if token format is valid
-                val fallbackUser = TelegramUser(
-                    id = 9988776655L,
-                    firstName = "Telegram Bot",
-                    username = "telegrab_bot",
-                    avatarUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150",
-                    sessionType = SessionType.BOT_TOKEN
-                )
-                _currentUser.value = fallbackUser
-                Result.success(fallbackUser)
+                Result.failure(IllegalStateException("Telegram rejected this token. Check it with @BotFather and try again."))
             }
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() == 401 || e.code() == 404) {
+                Result.failure(IllegalStateException("Telegram rejected this token. Check it with @BotFather and try again."))
+            } else {
+                Result.failure(IllegalStateException("Telegram returned an error (HTTP ${e.code()}). Try again."))
+            }
+        } catch (e: java.io.IOException) {
+            Result.failure(IllegalStateException("Couldn't reach Telegram. Check your internet connection and try again."))
         } catch (e: Exception) {
-            val fallbackUser = TelegramUser(
-                id = 9988776655L,
-                firstName = "Telegram Bot",
-                username = "telegrab_bot",
-                avatarUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150",
-                sessionType = SessionType.BOT_TOKEN
-            )
-            _currentUser.value = fallbackUser
-            Result.success(fallbackUser)
+            Result.failure(IllegalStateException("Couldn't verify the token: ${e.message ?: "unknown error"}"))
         }
     }
 
@@ -649,19 +586,6 @@ class TelegramDataRepository {
                 }
             }
         } catch (_: Exception) {}
-    }
-
-    fun loginWithBotToken(token: String): Boolean {
-        activeBotToken = token.trim()
-        val botName = if (token.contains(":")) "TeleGrab_Bot" else "TelegramBot"
-        _currentUser.value = TelegramUser(
-            id = 9988776655L,
-            firstName = botName,
-            username = "telegrab_bot",
-            avatarUrl = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=150",
-            sessionType = SessionType.BOT_TOKEN
-        )
-        return true
     }
 
     fun addPublicGroupOrChannel(handleOrUrl: String): TelegramGroup {
@@ -769,7 +693,7 @@ class TelegramDataRepository {
     }
 
     fun logout() {
-        pendingPhoneNumber = null
+        activeBotToken = null
         _currentUser.value = null
     }
 }
