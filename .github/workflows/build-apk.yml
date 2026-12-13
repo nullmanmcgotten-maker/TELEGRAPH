@@ -67,7 +67,14 @@ jobs:
         env:
           TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
           TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-        run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        # Retries because Maven Central sometimes rate-limits (HTTP 429) GitHub's shared runners.
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew testDebugUnitTest --no-daemon --stacktrace && exit 0
+            echo "Attempt $attempt failed; retrying in 60s"
+            sleep 60
+          done
+          exit 1
 
       - name: Upload test report on failure
         if: failure()
