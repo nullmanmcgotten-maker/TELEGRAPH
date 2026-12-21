@@ -1,10 +1,8 @@
 package com.example
 
 import com.example.data.TelegramDataRepository
-import com.example.model.MediaType
 import com.example.model.formatBytes
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -20,25 +18,10 @@ class TeleGrabUnitTest {
     }
 
     @Test
-    fun testRepositoryInitialData() {
+    fun testRepositoryStartsEmpty() {
         val repo = TelegramDataRepository()
-        val groups = repo.groups.value
-        assertTrue("Should have initial groups", groups.isNotEmpty())
-
-        val firstGroup = groups.first()
-        val media = repo.getGroupMedia(firstGroup.id)
-        assertTrue("First group should have media files", media.isNotEmpty())
-    }
-
-    @Test
-    fun testAddPublicChannel() {
-        val repo = TelegramDataRepository()
-        val group = repo.addPublicGroupOrChannel("@tech_daily_updates")
-        assertNotNull(group)
-        assertEquals("tech_daily_updates", group.username)
-
-        val media = repo.getGroupMedia(group.id)
-        assertTrue("Synthetic media generated for public group", media.isNotEmpty())
+        assertTrue("No demo groups", repo.groups.value.isEmpty())
+        assertTrue(repo.getGroupMedia("tg_1").isEmpty())
     }
 
     @Test
