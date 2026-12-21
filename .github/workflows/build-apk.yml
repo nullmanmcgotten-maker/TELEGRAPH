@@ -44,6 +44,18 @@ jobs:
             fi
           fi
 
+      # Lengths and formats only; the secret values themselves are never printed.
+      - name: Check Telegram credentials
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          echo "api_id:   length ${#TELEGRAM_API_ID}, digits only: $([[ $TELEGRAM_API_ID =~ ^[0-9]+$ ]] && echo yes || echo NO)"
+          echo "api_hash: length ${#TELEGRAM_API_HASH} (must be 32), 32 hex chars: $([[ $TELEGRAM_API_HASH =~ ^[0-9a-fA-F]{32}$ ]] && echo yes || echo NO)"
+          if [ -z "$TELEGRAM_API_ID" ] || [ -z "$TELEGRAM_API_HASH" ]; then
+            echo "::warning::TELEGRAM_API_ID / TELEGRAM_API_HASH are empty: the phone tab will say sign-in isn't set up."
+          fi
+
       - name: Grant Execute Permission to Gradlew
         run: chmod +x ./gradlew
 
@@ -60,6 +72,14 @@ jobs:
             sleep 60
           done
           exit 1
+
+      - name: Confirm credentials were built into the app
+        run: |
+          F=$(find app/build/generated -name BuildConfig.java -path '*debug*' | head -1)
+          for k in TELEGRAM_API_ID TELEGRAM_API_HASH; do
+            v=$(grep "$k" "$F" | sed -E 's/.*= "([^"]*)".*/\1/')
+            echo "$k in BuildConfig: length ${#v}"
+          done
 
       - name: Upload APK as Artifact
         uses: actions/upload-artifact@v4
