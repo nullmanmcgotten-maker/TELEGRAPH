@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.data.tdlib.TdlibAuthManager
 import com.example.model.DownloadStatus
 import com.example.model.DownloadTask
 import com.example.model.LocalDownloadedFile
@@ -9,17 +10,21 @@ import com.example.model.TelegramMediaItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
-import java.io.FileOutputStream
+import org.drinkless.tdlib.TdApi
 import java.util.UUID
 
-class BatchDownloadManager(private val context: Context) {
+class BatchDownloadManager(
+    private val context: Context,
+    private val td: TdlibAuthManager? = null
+) {
 
     private val scope = CoroutineScope(Dispatchers.IO + Job())
 
@@ -113,64 +118,19 @@ class BatchDownloadManager(private val context: Context) {
         val job = scope.launch {
             try {
                 val media = task.mediaItem
-                val targetFile = File(downloadFolder, media.fileName)
-
-                val totalSize = media.sizeBytes
-                var currentBytes = task.downloadedBytes
-
-                // Real write to file to guarantee valid file on disk
-                val out = FileOutputStream(targetFile, currentBytes > 0)
-
-                // Simulated high-speed network chunking (2 MB/s to 8 MB/s)
-                val bufferChunk = 65536 // 64 KB
-                val dummyBytes = ByteArray(bufferChunk) { (it % 128).toByte() }
-
-                var lastSpeedCalcTime = System.currentTimeMillis()
-                var bytesSinceLastCalc = 0L
-                var currentSpeed = 3_500_000L // 3.5 MB/s baseline
-
-                while (isActive && currentBytes < totalSize) {
-                    val taskStatus = _tasks.value.find { it.id == taskId }?.status
-                    if (taskStatus == DownloadStatus.PAUSED || taskStatus == DownloadStatus.CANCELLED) {
-                        out.flush()
-                        out.close()
-                        return@launch
-                    }
-
-                    val toWrite = minOf(bufferChunk.toLong(), totalSize - currentBytes).toInt()
-                    out.write(dummyBytes, 0, toWrite)
-                    currentBytes += toWrite
-                    bytesSinceLastCalc += toWrite
-
-                    val now = System.currentTimeMillis()
-                    val timeDiff = now - lastSpeedCalcTime
-                    if (timeDiff >= 400) {
-                        currentSpeed = (bytesSinceLastCalc * 1000L) / timeDiff.coerceAtLeast(1L)
-                        bytesSinceLastCalc = 0L
-                        lastSpeedCalcTime = now
-
-                        val progress = (currentBytes.toFloat() / totalSize.toFloat()).coerceIn(0f, 1f)
-                        updateTask(taskId) {
-                            it.copy(
-                                progress = progress,
-                                downloadedBytes = currentBytes,
-                                speedBytesPerSec = currentSpeed
-                            )
-                        }
-                    }
-
-                    // Throttle for realistic smooth streaming download (approx 4-6 MB/s)
-                    delay(12)
+                val manager = td
+                val fileId = media.tdFileId
+                if (manager == null || fileId == null) {
+                    throw IllegalStateException("This file has no Telegram source. Sign in with your phone to download real files.")
                 }
+                val targetFile = downloadFromTelegram(taskId, media, manager, fileId)
+                val size = targetFile.length()
 
-                out.flush()
-                out.close()
-
-                // Mark completed
                 updateTask(taskId) {
                     it.copy(
                         progress = 1f,
-                        downloadedBytes = totalSize,
+                        downloadedBytes = size,
+                        totalBytes = size,
                         speedBytesPerSec = 0L,
                         status = DownloadStatus.COMPLETED,
                         completedAt = System.currentTimeMillis(),
@@ -178,25 +138,26 @@ class BatchDownloadManager(private val context: Context) {
                     )
                 }
 
-                // Add to local completed files
                 val localFile = LocalDownloadedFile(
                     id = targetFile.name,
                     fileName = targetFile.name,
                     originalGroupName = media.groupName,
                     mediaType = media.mediaType,
-                    sizeBytes = totalSize,
+                    sizeBytes = size,
                     downloadedAt = System.currentTimeMillis(),
                     filePath = targetFile.absolutePath,
                     mimeType = media.mimeType
                 )
-                _completedFiles.value = listOf(localFile) + _completedFiles.value
-
+                _completedFiles.value = listOf(localFile) + _completedFiles.value.filterNot { it.id == localFile.id }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("BatchDownloadManager", "Download error", e)
                 updateTask(taskId) {
                     it.copy(
                         status = DownloadStatus.FAILED,
-                        error = e.localizedMessage ?: "Network error"
+                        speedBytesPerSec = 0L,
+                        error = e.localizedMessage ?: "Download failed"
                     )
                 }
             } finally {
@@ -206,6 +167,91 @@ class BatchDownloadManager(private val context: Context) {
         }
 
         activeJobs[taskId] = job
+    }
+
+    /** Downloads through TDLib (resuming a partial download if there is one) and moves the result into the downloads folder. */
+    private suspend fun downloadFromTelegram(
+        taskId: String,
+        media: TelegramMediaItem,
+        manager: TdlibAuthManager,
+        fileId: Int
+    ): File = kotlinx.coroutines.coroutineScope {
+        var lastTime = System.currentTimeMillis()
+        var lastBytes = 0L
+        val progressJob = launch {
+            manager.fileUpdates.filter { it.id == fileId }.collect { f ->
+                val total = if (f.size > 0) f.size else f.expectedSize
+                val done = f.local?.downloadedSize ?: 0L
+                val now = System.currentTimeMillis()
+                if (now - lastTime >= 400 && total > 0) {
+                    val speed = ((done - lastBytes).coerceAtLeast(0L) * 1000L) / (now - lastTime).coerceAtLeast(1L)
+                    lastTime = now
+                    lastBytes = done
+                    updateTask(taskId) {
+                        it.copy(
+                            progress = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                            downloadedBytes = done,
+                            totalBytes = total,
+                            speedBytesPerSec = speed
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            val request = TdApi.DownloadFile()
+            request.fileId = fileId
+            request.priority = 16
+            request.offset = 0L
+            request.limit = 0L
+            request.synchronous = true
+            val result = try {
+                manager.call(request)
+            } catch (e: CancellationException) {
+                // Paused or cancelled: tell TDLib to stop, keeping the partial file for resuming.
+                scope.launch {
+                    try {
+                        val cancel = TdApi.CancelDownloadFile()
+                        cancel.fileId = fileId
+                        cancel.onlyIfPending = false
+                        manager.call(cancel)
+                    } catch (_: Exception) {
+                    }
+                }
+                throw e
+            }
+            val path = result.local?.path.orEmpty()
+            if (result.local?.isDownloadingCompleted != true || path.isEmpty()) {
+                throw IllegalStateException("Telegram didn't finish sending this file.")
+            }
+            val source = File(path)
+            val target = uniqueTarget(media.fileName)
+            source.copyTo(target, overwrite = false)
+            try {
+                val delete = TdApi.DeleteFile()
+                delete.fileId = fileId
+                manager.call(delete) // don't keep two copies on the phone
+            } catch (_: Exception) {
+            }
+            target
+        } finally {
+            progressJob.cancel()
+        }
+    }
+
+    private fun uniqueTarget(rawName: String): File {
+        val safe = rawName.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").trim().ifBlank { "file" }
+        var candidate = File(downloadFolder, safe)
+        if (!candidate.exists()) return candidate
+        val dot = safe.lastIndexOf('.')
+        val base = if (dot > 0) safe.substring(0, dot) else safe
+        val ext = if (dot > 0) safe.substring(dot) else ""
+        var n = 1
+        while (candidate.exists()) {
+            candidate = File(downloadFolder, "$base ($n)$ext")
+            n++
+        }
+        return candidate
     }
 
     fun pauseTask(taskId: String) {

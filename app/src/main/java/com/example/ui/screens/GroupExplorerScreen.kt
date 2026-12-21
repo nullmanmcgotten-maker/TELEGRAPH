@@ -99,6 +99,9 @@ fun GroupExplorerScreen(
     val sizeFilter by viewModel.sizeFilter.collectAsState()
     val sortMode by viewModel.sortMode.collectAsState()
     val previewItem by viewModel.previewItem.collectAsState()
+    val loadingMedia by viewModel.loadingMedia.collectAsState()
+    val hasMoreMedia by viewModel.hasMoreMedia.collectAsState()
+    val sourceError by viewModel.sourceError.collectAsState()
 
     var showSortMenu by remember { mutableStateOf(false) }
     var showSizeMenu by remember { mutableStateOf(false) }
@@ -158,7 +161,7 @@ fun GroupExplorerScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${selectedGroup!!.formattedMembers} • ${selectedGroup!!.totalMediaCount} files",
+                                text = selectedGroup!!.formattedMembers,
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp
@@ -425,6 +428,15 @@ fun GroupExplorerScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                      if (loadingMedia) {
+                        androidx.compose.material3.CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text("Loading files from Telegram...")
+                      } else if (sourceError != null) {
+                        Text(sourceError.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = { viewModel.loadMoreMedia() }, colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue)) { Text("Try again") }
+                      } else {
                         Text(
                             text = "No files match the selected filter",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
@@ -445,6 +457,7 @@ fun GroupExplorerScreen(
                         ) {
                             Text("Reset All Filters")
                         }
+                      }
                     }
                 }
             } else {
@@ -461,6 +474,21 @@ fun GroupExplorerScreen(
                             onDownloadSingle = { viewModel.downloadSingleItem(item) },
                             onPreview = { viewModel.setPreviewItem(item) }
                         )
+                    }
+
+                    if (hasMoreMedia || loadingMedia) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                                if (loadingMedia) {
+                                    androidx.compose.material3.CircularProgressIndicator()
+                                } else {
+                                    Button(
+                                        onClick = { viewModel.loadMoreMedia() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue)
+                                    ) { Text("Load older files") }
+                                }
+                            }
+                        }
                     }
 
                     item {

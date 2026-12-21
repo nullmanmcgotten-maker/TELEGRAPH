@@ -49,8 +49,13 @@ enum class SortMode(val label: String) {
 class TeleGrabViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TelegramDataRepository()
-    private val downloadManager = BatchDownloadManager(application.applicationContext)
     private val tdlibManager = TdlibAuthManager(application.applicationContext)
+    private val downloadManager = BatchDownloadManager(application.applicationContext, tdlibManager)
+    private val mediaSource = com.example.data.tdlib.TdlibMediaSource(tdlibManager, repository, viewModelScope)
+    val loadingChats: StateFlow<Boolean> = mediaSource.loadingChats
+    val loadingMedia: StateFlow<Boolean> = mediaSource.loadingMedia
+    val hasMoreMedia: StateFlow<Boolean> = mediaSource.hasMore
+    val sourceError: StateFlow<String?> = mediaSource.error
 
     val currentUser: StateFlow<TelegramUser?> = repository.currentUser
     val groups: StateFlow<List<TelegramGroup>> = repository.groups
@@ -80,6 +85,7 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
                     screenStack.clear()
                     _currentScreen.value = AppScreen.GROUPS
                     showToast("Signed in as ${state.user.displayName}")
+                    launch { mediaSource.loadChats() }
                 }
             }
         }
@@ -123,7 +129,7 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         _searchQuery,
         _selectedMediaType,
         _sizeFilter,
-        _sortMode
+        combine(_sortMode, repository.mediaVersion) { sort, _ -> sort }
     ) { group, query, type, size, sort ->
         if (group == null) return@combine emptyList<TelegramMediaItem>()
         var items = repository.getGroupMedia(group.id)
@@ -195,6 +201,21 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         _selectedMediaType.value = MediaType.ALL
         _sizeFilter.value = SizeFilter.ALL
         navigateTo(AppScreen.GROUP_EXPLORER)
+        if (group.id.startsWith("tg_")) {
+            viewModelScope.launch { mediaSource.loadMedia(group) }
+        }
+    }
+
+    fun loadMoreMedia() {
+        val group = _selectedGroup.value ?: return
+        if (!group.id.startsWith("tg_")) return
+        viewModelScope.launch { mediaSource.loadMore(group) }
+    }
+
+    fun refreshGroups() {
+        if (tdlibManager.authState.value is TdlibAuthState.Authenticated) {
+            viewModelScope.launch { mediaSource.loadChats() }
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -325,9 +346,20 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun addPublicChannel(handle: String) {
-        val group = repository.addPublicGroupOrChannel(handle)
-        openGroup(group)
-        showToast("Loaded public channel: @${group.username}")
+        if (tdlibManager.authState.value !is TdlibAuthState.Authenticated) {
+            showToast("Sign in with your Telegram phone number first to look up public channels.")
+            return
+        }
+        viewModelScope.launch {
+            showToast("Looking up ${handle.trim()}...")
+            val result = mediaSource.resolvePublic(handle)
+            val group = result.getOrNull()
+            if (group != null) {
+                openGroup(group)
+            } else {
+                showToast(result.exceptionOrNull()?.message ?: "Couldn't find that channel.")
+            }
+        }
     }
 
     fun logout() {
@@ -336,6 +368,7 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
             tdlibManager.logOut()
         }
         repository.logout()
+        mediaSource.reset()
         _selectedGroup.value = null
         _selectedItemIds.value = emptySet()
         screenStack.clear()

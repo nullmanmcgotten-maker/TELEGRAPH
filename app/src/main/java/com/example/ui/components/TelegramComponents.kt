@@ -304,7 +304,7 @@ fun TelegramGroupCard(
                         )
                     )
                     Text(
-                        text = "${group.totalMediaCount} files (${group.formattedTotalSize})",
+                        text = group.statsLabel.ifBlank { group.chatType.label },
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = TelegramLightBlue,
                             fontWeight = FontWeight.SemiBold

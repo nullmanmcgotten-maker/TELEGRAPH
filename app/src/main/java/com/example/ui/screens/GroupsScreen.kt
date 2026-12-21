@@ -69,6 +69,8 @@ fun GroupsScreen(
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
     val groups by viewModel.groups.collectAsState()
+    val loadingChats by viewModel.loadingChats.collectAsState()
+    val chatsError by viewModel.sourceError.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -240,6 +242,29 @@ fun GroupsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (filteredGroups.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (loadingChats) {
+                                androidx.compose.material3.CircularProgressIndicator()
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Loading your Telegram groups and channels...")
+                            } else {
+                                Text(
+                                    chatsError ?: if (groups.isEmpty()) "No groups or channels found on this account yet. Use + to add a public channel by @username or link." else "Nothing matches your search.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                if (groups.isEmpty()) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Button(onClick = { viewModel.refreshGroups() }, colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue)) { Text("Refresh") }
+                                }
+                            }
+                        }
+                    }
+                }
                 items(filteredGroups, key = { it.id }) { group ->
                     TelegramGroupCard(
                         group = group,
