@@ -1,0 +1,30 @@
+name: Probe TDLib AAR
+
+on:
+  push:
+    branches: [ "media-data" ]
+    paths: [ ".github/workflows/probe-tdlib.yml" ]
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - name: Dump API
+        run: |
+          B=https://repo1.maven.org/maven2/io/github/tdlib-android/core/0.1.6
+          mkdir -p /tmp/aar && cd /tmp/aar
+          curl -fsSL -o core.aar $B/core-0.1.6.aar
+          unzip -o -q core.aar && unzip -o -q classes.jar -d classes
+          for c in GetChats LoadChats GetChat Chat ChatListMain ChatTypePrivate ChatTypeBasicGroup ChatTypeSupergroup ChatTypeSecret ChatPhotoInfo ChatPosition ChatLists \
+                   File LocalFile RemoteFile DownloadFile CancelDownloadFile UpdateFile SearchChatMessages FoundChatMessages \
+                   SearchMessagesFilterPhoto SearchMessagesFilterVideo SearchMessagesFilterDocument SearchMessagesFilterAudio SearchMessagesFilterPhotoAndVideo SearchMessagesFilterAnimation \
+                   Message MessageDocument MessageVideo MessagePhoto MessageAudio MessageAnimation Document Video Audio Photo PhotoSize Thumbnail Minithumbnail \
+                   MessageSenderUser MessageSenderChat SearchPublicChat GetSupergroup GetSupergroupFullInfo GetBasicGroup GetBasicGroupFullInfo Supergroup BasicGroup SupergroupFullInfo BasicGroupFullInfo \
+                   GetChatHistory Messages FormattedText GetMessageLinkInfo MessageLinkInfo SearchPublicChats Chats GetUser User Ok Error UpdateAuthorizationState; do
+            echo "=== $c"
+            javap -public -cp classes "org.drinkless.tdlib.TdApi\$$c" 2>&1 | grep -v -E 'CONSTRUCTOR|getConstructor|toString|^Compiled|^\s*$|TdApi\$[A-Za-z]+\(' | sed -E 's/org\.drinkless\.tdlib\.TdApi\$//g; s/java\.lang\.//g'
+          done
