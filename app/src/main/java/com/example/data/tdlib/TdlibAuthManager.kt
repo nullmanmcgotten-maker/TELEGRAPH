@@ -6,7 +6,13 @@ import android.util.Log
 import com.example.BuildConfig
 import com.example.model.SessionType
 import com.example.model.TelegramUser
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.drinkless.tdlib.Client
@@ -54,6 +60,8 @@ sealed class TdlibAuthState {
  * TELEGRAM_API_HASH secrets). TDLib keeps its session in the app's no-backup directory, so it
  * is not copied into cloud backups; the session survives app restarts until you log out.
  */
+class TdRequestException(val code: Int, override val message: String) : Exception(message)
+
 class TdlibAuthManager(
     context: Context,
     private val apiId: Int = BuildConfig.TELEGRAM_API_ID.toIntOrNull() ?: 0,
@@ -79,6 +87,28 @@ class TdlibAuthManager(
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
+
+    private val _fileUpdates = MutableSharedFlow<TdApi.File>(extraBufferCapacity = 256)
+    /** Every TDLib file update (download progress/completion). */
+    val fileUpdates: SharedFlow<TdApi.File> = _fileUpdates.asSharedFlow()
+
+    /** Sends any TDLib request and suspends for the answer; throws [TdRequestException] on a TDLib error. */
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T : TdApi.Object> call(function: TdApi.Function<T>): T =
+        suspendCancellableCoroutine { cont ->
+            val current = synchronized(lock) { client }
+            if (current == null) {
+                cont.resumeWithException(TdRequestException(0, "Telegram isn't running yet."))
+                return@suspendCancellableCoroutine
+            }
+            current.send(function, { result ->
+                if (result is TdApi.Error) {
+                    cont.resumeWithException(TdRequestException(result.code, result.message))
+                } else if (cont.isActive) {
+                    cont.resume(result as T)
+                }
+            }, { e -> if (cont.isActive) cont.resumeWithException(e) })
+        }
 
     fun clearError() {
         _error.value = null
@@ -184,6 +214,8 @@ class TdlibAuthManager(
     private fun onUpdate(update: TdApi.Object?) {
         if (update is TdApi.UpdateAuthorizationState) {
             onAuthorizationState(update.authorizationState)
+        } else if (update is TdApi.UpdateFile) {
+            _fileUpdates.tryEmit(update.file)
         }
     }
 

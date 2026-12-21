@@ -49,8 +49,14 @@ data class TelegramGroup(
     val hasUnreadMedia: Boolean = true,
     val isPinned: Boolean = false
 ) {
+    /** "12 files (3 MB)" when counted, empty when the count isn't known (real chats aren't counted up front). */
+    val statsLabel: String
+        get() = if (totalMediaCount < 0) "" else "$totalMediaCount files ($formattedTotalSize)"
+
     val formattedMembers: String
         get() = when {
+            memberCount < 0 -> "Members hidden"
+
             memberCount >= 1_000_000 -> String.format("%.1fM members", memberCount / 1_000_000f)
             memberCount >= 1_000 -> String.format("%.1fK members", memberCount / 1_000f)
             else -> "$memberCount members"
@@ -78,7 +84,9 @@ data class TelegramMediaItem(
     val resolution: String? = null,
     val mimeType: String,
     val isDownloaded: Boolean = false,
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    /** TDLib file id when this item comes from a real Telegram message; null otherwise. */
+    val tdFileId: Int? = null
 ) {
     val formattedSize: String
         get() = formatBytes(sizeBytes)

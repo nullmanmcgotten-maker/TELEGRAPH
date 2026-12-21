@@ -107,7 +107,7 @@ fun AuthScreen(
     var botToken by remember { mutableStateOf("") }
 
     // Public link field
-    var publicHandle by remember { mutableStateOf("@android_dev_hub") }
+    var publicHandle by remember { mutableStateOf("") }
 
     val scrollState = rememberScrollState()
 
@@ -506,7 +506,7 @@ fun AuthScreen(
                     2 -> {
                         Column {
                             Text(
-                                text = "Extract files and media from public Telegram channels without credentials.",
+                                text = "Look up any public channel or group by @username or t.me link. You need to be signed in with your phone first (Option 1).",
                                 style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
                             )
 
@@ -527,7 +527,7 @@ fun AuthScreen(
 
                             Button(
                                 onClick = {
-                                    viewModel.addPublicChannel(publicHandle.ifBlank { "android_dev_hub" })
+                                    viewModel.addPublicChannel(publicHandle)
                                 },
                                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("explore_public_channel_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue),
