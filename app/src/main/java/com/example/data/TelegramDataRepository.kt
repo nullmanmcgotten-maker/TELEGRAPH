@@ -20,7 +20,7 @@ class TelegramDataRepository {
     private val _groups = MutableStateFlow<List<TelegramGroup>>(emptyList())
     val groups: StateFlow<List<TelegramGroup>> = _groups.asStateFlow()
 
-    private val mediaItemsDatabase = mutableMapOf<String, List<TelegramMediaItem>>()
+    private val mediaItemsDatabase = java.util.concurrent.ConcurrentHashMap<String, List<TelegramMediaItem>>()
 
     private val _mediaVersion = MutableStateFlow(0)
     /** Bumps whenever any group's media list changes, so screens can recompute. */

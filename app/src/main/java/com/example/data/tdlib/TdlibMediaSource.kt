@@ -33,8 +33,8 @@ class TdlibMediaSource(
         var items: List<TelegramMediaItem> = emptyList()
     )
 
-    private val paging = HashMap<String, Paging>()
-    private val titles = HashMap<Long, String>()
+    private val paging = java.util.concurrent.ConcurrentHashMap<String, Paging>()
+    private val titles = java.util.concurrent.ConcurrentHashMap<Long, String>()
     private val limiter = Semaphore(8)
 
     private val _loadingChats = MutableStateFlow(false)
@@ -131,7 +131,7 @@ class TdlibMediaSource(
         ).also { avatarFiles[it.id] = chat.photo?.small?.id ?: 0 }
     }
 
-    private val avatarFiles = HashMap<String, Int>()
+    private val avatarFiles = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private fun fetchAvatars(groups: List<TelegramGroup>) {
         scope.launch(Dispatchers.IO) {
@@ -227,7 +227,7 @@ class TdlibMediaSource(
             }
             val known = p.items.map { it.id }.toSet()
             val mapped = fresh.mapNotNull { toItem(group, it) }.filter { it.id !in known }
-            p.items = (p.items + mapped).sortedByDescending { it.timestamp }
+            p.items = (p.items + mapped).distinctBy { it.id }.sortedByDescending { it.timestamp }
             repository.putMedia(group.id, p.items)
             _hasMore.value = p.done.any { !it }
             fetchThumbnails(group, mapped)
@@ -247,6 +247,8 @@ class TdlibMediaSource(
                     val p = synchronized(paging) { paging[group.id] } ?: return@launch
                     synchronized(p) {
                         p.items = p.items.map { if (it.id == item.id) it.copy(thumbnailUrl = "file://$path") else it }
+                    }
+                    synchronized(p) {
                         repository.putMedia(group.id, p.items)
                     }
                 }
@@ -254,7 +256,7 @@ class TdlibMediaSource(
         }
     }
 
-    private val thumbFiles = HashMap<String, Int>()
+    private val thumbFiles = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private fun toItem(group: TelegramGroup, m: TdApi.Message): TelegramMediaItem? {
         val id = "${group.id}_${m.id}"

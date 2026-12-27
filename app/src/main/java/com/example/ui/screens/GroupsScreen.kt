@@ -38,6 +38,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +76,21 @@ fun GroupsScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
+    val lastCrash by viewModel.lastCrash.collectAsState()
+    if (lastCrash != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCrash() },
+            title = { Text("The app closed unexpectedly") },
+            text = {
+                Text(
+                    lastCrash.orEmpty().take(1800),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = { TextButton(onClick = { viewModel.dismissCrash() }) { Text("Dismiss") } }
+        )
+    }
     var newChannelHandle by remember { mutableStateOf("") }
 
     val filteredGroups = groups.filter { group ->

@@ -57,6 +57,12 @@ class MainActivity : ComponentActivity() {
     private val viewModel: TeleGrabViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        val crashFile = java.io.File(filesDir, "last_crash.txt")
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { crashFile.writeText("Thread ${t.name}\n" + android.util.Log.getStackTraceString(e)) }
+            previous?.uncaughtException(t, e)
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {

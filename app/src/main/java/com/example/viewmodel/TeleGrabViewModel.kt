@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -129,10 +130,10 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         _searchQuery,
         _selectedMediaType,
         _sizeFilter,
-        combine(_sortMode, repository.mediaVersion) { sort, _ -> sort }
+        combine(_sortMode, @OptIn(kotlinx.coroutines.FlowPreview::class) repository.mediaVersion.debounce(200)) { sort, _ -> sort }
     ) { group, query, type, size, sort ->
         if (group == null) return@combine emptyList<TelegramMediaItem>()
-        var items = repository.getGroupMedia(group.id)
+        var items = repository.getGroupMedia(group.id).distinctBy { it.id }
 
         // Type filter
         if (type != MediaType.ALL) {
@@ -210,6 +211,17 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         val group = _selectedGroup.value ?: return
         if (!group.id.startsWith("tg_")) return
         viewModelScope.launch { mediaSource.loadMore(group) }
+    }
+
+    private val crashFile = java.io.File(application.filesDir, "last_crash.txt")
+    private val _lastCrash = MutableStateFlow<String?>(
+        runCatching { crashFile.takeIf { it.exists() }?.readText() }.getOrNull()
+    )
+    /** Stack trace of the previous crash, if the app closed unexpectedly last time. */
+    val lastCrash: StateFlow<String?> = _lastCrash.asStateFlow()
+    fun dismissCrash() {
+        runCatching { crashFile.delete() }
+        _lastCrash.value = null
     }
 
     fun refreshGroups() {
