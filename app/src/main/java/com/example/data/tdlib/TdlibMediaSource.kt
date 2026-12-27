@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -190,52 +191,65 @@ class TdlibMediaSource(
         }
     }
 
-    /** Loads the newest files of a chat, replacing what's shown. */
-    suspend fun loadMedia(group: TelegramGroup) {
-        val p = Paging()
-        synchronized(paging) { paging[group.id] = p }
-        _hasMore.value = false
-        fetchPage(group, p)
-    }
-
-    suspend fun loadMore(group: TelegramGroup) {
-        val p = synchronized(paging) { paging[group.id] } ?: return
-        fetchPage(group, p)
-    }
-
-    private suspend fun fetchPage(group: TelegramGroup, p: Paging) {
+    /**
+     * Loads every file newer than [sinceMs] (0 = the whole history), paging until the cutoff or the
+     * start of the chat is reached. With [reset] false it continues where a stopped load left off.
+     */
+    suspend fun loadMedia(group: TelegramGroup, sinceMs: Long, reset: Boolean = true) {
+        val p: Paging = synchronized(paging) {
+            val existing = paging[group.id]
+            if (reset || existing == null) Paging().also { paging[group.id] = it } else existing
+        }
+        if (reset) {
+            repository.putMedia(group.id, emptyList())
+            _hasMore.value = false
+        }
         _loadingMedia.value = true
         _error.value = null
         try {
-            val chatId = chatIdOf(group)
-            val fresh = coroutineScope {
-                (0 until FILTER_COUNT).filter { !p.done[it] }.map { i ->
-                    async {
-                        val req = TdApi.SearchChatMessages()
-                        req.chatId = chatId
-                        req.query = ""
-                        req.fromMessageId = p.next[i]
-                        req.offset = 0
-                        req.limit = PAGE
-                        req.filter = filterFor(i)
-                        val res = td.call(req)
-                        p.next[i] = res.nextFromMessageId
-                        if (res.nextFromMessageId == 0L || res.messages.isNullOrEmpty()) p.done[i] = true
-                        res.messages?.toList().orEmpty()
-                    }
-                }.awaitAll().flatten()
+            val sinceSec = if (sinceMs > 0) sinceMs / 1000L else 0L
+            while (p.done.any { !it }) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                fetchPage(group, p, sinceSec)
             }
-            val known = p.items.map { it.id }.toSet()
-            val mapped = fresh.mapNotNull { toItem(group, it) }.filter { it.id !in known }
-            p.items = (p.items + mapped).distinctBy { it.id }.sortedByDescending { it.timestamp }
-            repository.putMedia(group.id, p.items)
-            _hasMore.value = p.done.any { !it }
-            fetchThumbnails(group, mapped)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             _error.value = "Couldn't load files: ${TdErrors.friendly(e.message.orEmpty())}"
         } finally {
+            _hasMore.value = p.done.any { !it }
             _loadingMedia.value = false
         }
+    }
+
+    private suspend fun fetchPage(group: TelegramGroup, p: Paging, sinceSec: Long) {
+        val chatId = chatIdOf(group)
+        val fresh = coroutineScope {
+            (0 until FILTER_COUNT).filter { !p.done[it] }.map { i ->
+                async {
+                    val req = TdApi.SearchChatMessages()
+                    req.chatId = chatId
+                    req.query = ""
+                    req.fromMessageId = p.next[i]
+                    req.offset = 0
+                    req.limit = PAGE
+                    req.filter = filterFor(i)
+                    val res = td.call(req)
+                    val msgs = res.messages?.toList().orEmpty()
+                    p.next[i] = res.nextFromMessageId
+                    val reachedCutoff = sinceSec > 0 && msgs.isNotEmpty() && msgs.last().date < sinceSec
+                    if (res.nextFromMessageId == 0L || msgs.isEmpty() || reachedCutoff) p.done[i] = true
+                    if (sinceSec > 0) msgs.filter { it.date >= sinceSec } else msgs
+                }
+            }.awaitAll().flatten()
+        }
+        val known = p.items.map { it.id }.toSet()
+        val mapped = fresh.mapNotNull { toItem(group, it) }.filter { it.id !in known }
+        synchronized(p) {
+            p.items = (p.items + mapped).distinctBy { it.id }.sortedByDescending { it.timestamp }
+            repository.putMedia(group.id, p.items)
+        }
+        fetchThumbnails(group, mapped)
     }
 
     private fun fetchThumbnails(group: TelegramGroup, items: List<TelegramMediaItem>) {
@@ -318,7 +332,7 @@ class TdlibMediaSource(
 
     companion object {
         private const val FILTER_COUNT = 4
-        private const val PAGE = 50
+        private const val PAGE = 100
 
         fun groupId(chatId: Long) = "tg_$chatId"
         fun chatIdOf(group: TelegramGroup): Long = group.id.removePrefix("tg_").toLong()

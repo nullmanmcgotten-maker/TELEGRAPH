@@ -157,3 +157,16 @@ fun formatBytes(bytes: Long): String {
     val value = bytes / Math.pow(1024.0, digitGroups.toDouble())
     return if (digitGroups == 0) "$bytes B" else String.format("%.2f %s", value, units[digitGroups])
 }
+
+enum class TimeRange(val label: String, val days: Int) {
+    WEEK("Last week", 7),
+    MONTH("Last month", 30),
+    THREE_MONTHS("3 months", 90),
+    SIX_MONTHS("6 months", 182),
+    YEAR("1 year", 365),
+    ALL("Everything", 0);
+
+    /** Oldest message time (ms since epoch) to load, or 0 for no limit. */
+    fun sinceMillis(now: Long = System.currentTimeMillis()): Long =
+        if (days == 0) 0L else now - days * 86_400_000L
+}

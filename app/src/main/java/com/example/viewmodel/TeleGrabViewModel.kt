@@ -202,16 +202,35 @@ class TeleGrabViewModel(application: Application) : AndroidViewModel(application
         _selectedMediaType.value = MediaType.ALL
         _sizeFilter.value = SizeFilter.ALL
         navigateTo(AppScreen.GROUP_EXPLORER)
-        if (group.id.startsWith("tg_")) {
-            viewModelScope.launch { mediaSource.loadMedia(group) }
-        }
+        startLoading(reset = true)
     }
 
-    fun loadMoreMedia() {
+    private val _timeRange = MutableStateFlow(com.example.model.TimeRange.MONTH)
+    val timeRange: StateFlow<com.example.model.TimeRange> = _timeRange.asStateFlow()
+    private var loadJob: kotlinx.coroutines.Job? = null
+
+    private fun startLoading(reset: Boolean) {
         val group = _selectedGroup.value ?: return
         if (!group.id.startsWith("tg_")) return
-        viewModelScope.launch { mediaSource.loadMore(group) }
+        loadJob?.cancel()
+        val since = _timeRange.value.sinceMillis()
+        loadJob = viewModelScope.launch { mediaSource.loadMedia(group, since, reset) }
     }
+
+    fun setTimeRange(range: com.example.model.TimeRange) {
+        if (_timeRange.value == range) return
+        _timeRange.value = range
+        _selectedItemIds.value = emptySet()
+        startLoading(reset = true)
+    }
+
+    /** Stops a long load; what's been found so far stays usable. */
+    fun stopLoading() {
+        loadJob?.cancel()
+    }
+
+    /** Continues a stopped load from where it left off. */
+    fun loadMoreMedia() = startLoading(reset = false)
 
     private val crashFile = java.io.File(application.filesDir, "last_crash.txt")
     private val _lastCrash = MutableStateFlow<String?>(

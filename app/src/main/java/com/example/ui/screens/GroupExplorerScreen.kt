@@ -102,6 +102,7 @@ fun GroupExplorerScreen(
     val loadingMedia by viewModel.loadingMedia.collectAsState()
     val hasMoreMedia by viewModel.hasMoreMedia.collectAsState()
     val sourceError by viewModel.sourceError.collectAsState()
+    val timeRange by viewModel.timeRange.collectAsState()
 
     var showSortMenu by remember { mutableStateOf(false) }
     var showSizeMenu by remember { mutableStateOf(false) }
@@ -249,6 +250,36 @@ fun GroupExplorerScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp)
             )
+
+            if (selectedGroup?.id?.startsWith("tg_") == true) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Load:", style = MaterialTheme.typography.labelMedium)
+                    com.example.model.TimeRange.values().forEach { r ->
+                        FilterChip(
+                            selected = timeRange == r,
+                            onClick = { viewModel.setTimeRange(r) },
+                            label = { Text(r.label) }
+                        )
+                    }
+                }
+                if (loadingMedia) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Loading... ${mediaItems.size} files found so far", style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { viewModel.stopLoading() }) { Text("Stop") }
+                    }
+                }
+            }
 
             // Media Type Filter Scrollable Chips
             val scrollState = rememberScrollState()
@@ -485,7 +516,7 @@ fun GroupExplorerScreen(
                                     Button(
                                         onClick = { viewModel.loadMoreMedia() },
                                         colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue)
-                                    ) { Text("Load older files") }
+                                    ) { Text("Continue loading") }
                                 }
                             }
                         }
