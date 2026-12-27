@@ -37,7 +37,7 @@ class TelegramDataRepository {
     }
 
     fun putMedia(groupId: String, items: List<TelegramMediaItem>) {
-        putMedia(groupId, items)
+        mediaItemsDatabase[groupId] = items
         _mediaVersion.value = _mediaVersion.value + 1
     }
 
